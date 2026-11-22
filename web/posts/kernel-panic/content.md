@@ -4,6 +4,7 @@ author: David Evans
 description:
   'A post-mortem investigation into a kernel panic issue on my web server.'
 created: 2026-11-18
+modified: 2026-11-22
 tags:
   - unix
 ---
@@ -318,6 +319,28 @@ sudo shutdown -r now
 The `grub-reboot` command will set up the GRUB boot-loader to use the
 alternative boot option (the older kernel) for the next startup only. Then
 `shutdown -r now` does its usual thing and restarts the instance.
+
+The magic `'1>2'` option is telling GRUB to pick option #2 (the index is
+0-based), then sub-option #3. In the standard setup, this corresponds to
+"Advanced options for Debian GNU/Linux" &rarr; "Debian GNU/Linux, with Linux
+[old version]", but you can confirm by checking the order of items in
+`/boot/grub/grub.cfg`:
+
+```sh
+grep -E '^\s*(menuentry|submenu) ' /boot/grub/grub.cfg
+```
+
+> ```config
+> menuentry 'Debian GNU/Linux' [...]
+> submenu 'Advanced options for Debian GNU/Linux' [...] {
+>   menuentry 'Debian GNU/Linux, with Linux 6.1.0-55-cloud-amd64' [...]
+>   menuentry 'Debian GNU/Linux, with Linux 6.1.0-55-cloud-amd64 (recovery mode)' [...]
+>   menuentry 'Debian GNU/Linux, with Linux 6.1.0-54-cloud-amd64' [...]
+>   menuentry 'Debian GNU/Linux, with Linux 6.1.0-54-cloud-amd64 (recovery mode)' [...]
+> ```
+
+So for example `'0'` is a regular boot, and `'1>1'` boots into the current
+kernel version but in recovery mode, etc.
 
 SSH-ing after running those commands confirms that it has successfully
 downgraded in the welcome message:
