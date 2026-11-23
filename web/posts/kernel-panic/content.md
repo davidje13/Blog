@@ -4,7 +4,7 @@ author: David Evans
 description:
   'A post-mortem investigation into a kernel panic issue on my web server.'
 created: 2026-11-18
-modified: 2026-11-22
+modified: 2026-11-23
 tags:
   - unix
 ---
@@ -316,8 +316,9 @@ sudo grub-reboot '1>2'
 sudo shutdown -r now
 ```
 
-The `grub-reboot` command will set up the GRUB boot-loader to use the
-alternative boot option (the older kernel) for the next startup only. Then
+The [`grub-reboot`] command will set up the
+[GRUB boot-loader](https://en.wikipedia.org/wiki/GNU_GRUB) to use an alternative
+boot option (the older kernel in this case) for the next startup only. Then
 `shutdown -r now` does its usual thing and restarts the instance.
 
 The magic `'1>2'` option is telling GRUB to pick option #2 (the index is
@@ -447,6 +448,14 @@ way:
 
 4. Even Debian makes mistakes.
 
+[`apt-get`]: https://manpages.debian.org/trixie/apt/apt-get.8.en.html
+[`df`]: https://manpages.debian.org/trixie/coreutils/df.1.en.html
+[`grub-reboot`]:
+  https://manpages.debian.org/trixie/grub2-common/grub-reboot.8.en.html
+[`shutdown`]: https://manpages.debian.org/trixie/finit-sysv/shutdown.8.en.html
+
 *[OOM]: Out Of Memory
+
+*[GRUB]: GRand Unified Boot-loader
 
 +[Combinator]
