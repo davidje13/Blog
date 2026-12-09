@@ -12,9 +12,9 @@ Generating self-signed certificates is often needed for testing, as well as
 running private services on a local network. OpenSSL makes it easy to generate
 keys and certificates, but to have a browser trust those certificates requires
 [jumping through a few hoops](https://dictionary.cambridge.org/dictionary/english/jump-through-hoops).
-This post shows a simple, fully scriptable way to generate a self-signed root
-Certificate Authority which Firefox, Chrome, macOS, and others will accept, and
-how to use it to create self-signed certificates for HTTPS (including
+This post shows a simple, secure, fully scriptable way to generate a self-signed
+root Certificate Authority which Firefox, Chrome, macOS, and others will accept,
+and how to use it to create self-signed certificates for HTTPS (including
 multi-domain and wildcard certificates).
 
 ## Generating the root CA
@@ -32,12 +32,23 @@ prompt=no
 
 [dn]
 CN="My Self Signed Certificate"
+
+[ex]
+basicConstraints=critical,CA:TRUE,pathlen:0
+nameConstraints=critical,@names
+
+[names]
+# customise this with the domains you want
+# to be allowed to issue certificates for
+permitted;DNS.1=example.com
+permitted;DNS.2=.example.com
+permitted;DNS.3=.local
+# (etc.)
 EOF
 
 openssl req -x509 \
-  -config root.conf \
+  -config root.conf -extensions ex \
   -newkey rsa:3072 \
-  -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
   -days 1 \
   -nodes -keyout root.key -out root.crt;
 
@@ -45,7 +56,10 @@ chmod 0600 root.key;
 ```
 
 This generates a private key `root.key` and public certificate `root.crt` which
-will be valid for 1 day.
+will be valid for 1 day, and is permitted to issue certificates for the
+`example.com` domain, its subdomains, and all `.local` domains (the domain
+restriction is optional, but highly recommended for security if the key is
+compromised).
 
 If you're debugging or curious, you can inspect the generated certificate with:
 
@@ -56,8 +70,8 @@ openssl x509 -noout -text -in root.crt;
 ### Breakdown
 
 - [`openssl req`] with `-x509` generates a certificate;
-- `-config root.conf` loads options from the file `root.conf`, which we
-  generated above:
+- `-config root.conf` loads options from the `[req]` section of `root.conf`,
+  which we wrote above:
   - `[req]` begins the "request" section of the config;
   - `distinguished_name=dn` specifies that we are using the `[dn]` section below
     to configure the "Distinguished Name" part of the certificate (this is the
@@ -70,14 +84,24 @@ openssl x509 -noout -text -in root.crt;
     which is displayed to the user in some places. It can be anything, but you
     should pick a name which you will be able to recognise later on for
     management.
+- `-extensions ex` adds the certificate extensions listed in the `[ex]` section
+  of `site.conf` (as with `dn`, `ex` is an arbitrary name here);
+  - `basicConstraints=critical,CA:TRUE,pathlen:0` marks the certificate as a
+    Certificate Authority, and specifies that it may not be used to sign
+    subordinate CA certificates (i.e. valid chains may only contain this
+    certificate + the site certificate, no intermediaries);
+  - `nameConstraints=critical,@names` is an optional extension which restricts
+    the domains which this CA can issue certificates for (setting this is not
+    required, but is recommended as a way of limiting exposure if the private
+    key is compromised);
+  - `[names]` begins a section arbitrarily named `names`, referenced by the
+    `nameConstraints` configuration above. It contains a series of entries in
+    the form `permitted;DNS.*=<domain>`, with each having a unique
+    number[^numbering].
 - `-newkey rsa:3072` specifies that the
   [RSA algorithm](https://en.wikipedia.org/wiki/RSA_cryptosystem) should be used
   for signing the certificate, with a newly generated random 3072-bit
   key[^key-length];
-- `-addext basicConstraints=critical,CA:TRUE,pathlen:0` marks the certificate as
-  a Certificate Authority, and specifies that it may not be used to sign
-  subordinate CA certificates (i.e. valid chains may only contain this
-  certificate + the site certificate, no intermediaries);
 - `-days 1` sets how long until the certificate expires, here set to 1 day for a
   simple short-term test certificate, but it can be increased[^days-limit];
 - `-nodes` disables encryption of the private key[^des];
@@ -92,11 +116,12 @@ delete `root.conf` at this point.
 
 ## Installing the root CA certificate
 
-At this point, we have a valid root certificate which can be added to a browser
-or operating system. Note that _only_ `root.crt` should be distributed /
-installed; the `root.key` file must be kept secure and secret. This is because
-it has the ability to issue certificates for _any domain_ which will be trusted
-by all clients which have installed `root.crt`!
+We now have a valid root certificate which can be added to a browser or
+operating system. Note that _only_ `root.crt` should be distributed / installed;
+the `root.key` file must be kept secure and secret. This is because anybody with
+the key can issue certificates for any domain matching the `nameConstraints`
+entries, and these will be trusted by all clients which have installed
+`root.crt`.
 
 ### Adding to Firefox
 
@@ -108,8 +133,8 @@ by all clients which have installed `root.crt`!
 4. Select the `root.crt` file created earlier;
 5. Tick the "Trust this CA to identify web sites" box and click OK.
 
-The certificate can be removed when you no longer need it by finding it in the
-list and selecting "Delete or distrust...".
+The certificate can be removed when you no longer need it by selecting it in the
+list and clicking "Delete or distrust...".
 
 ### Adding to Chrome
 
@@ -125,10 +150,11 @@ list and clicking the bin icon.
 ### Adding to macOS
 
 This is a relatively dangerous way to trust a certificate, since it will be
-trusted by all applications (meaning if `root.key` is compromised, the entire
-system will be vulnerable). However it is sometimes necessary to install a
+trusted by all applications. However it is sometimes necessary to install a
 certificate at this low-level, and this is the only way to trust the certificate
-in Safari:
+in Safari. When installing a certificate at the OS level it is important to use
+`nameConstraints` (as shown above) to avoid a situation where a compromised
+`root.key` makes the entire system vulnerable.
 
 1. Open the app: "Keychain Access"
    - if it suggests opening "Passwords" instead, ignore this and continue to
@@ -350,7 +376,8 @@ with an `@`, which shows that it references another section (`alternate_names`
 in this example) containing multiple values for the field.
 
 Within `alternate_names`, each domain is listed on its own line, with a unique
-number (this number is not part of the certificate, but is needed due to the way
+number, similar to the format used by `nameConstraints` above (and again this
+number is not part of the certificate; it is only needed due to the way
 OpenSSL's configuration format works).
 
 We must still duplicate one of the entries as the `CN` value. Which of them we
@@ -381,9 +408,9 @@ DNS.2=example.com
 DNS.3=foo.bar.example.com
 ```
 
-Note that wildcard domains always match exactly one component of the URL, so in
-the example above we still need to add explicit entries for `example.com`
-(without any subdomain) and `foo.bar.example.com` (with 2 subdomains).
+Note that `*` wildcards always match exactly one component of the URL, so in the
+example above we still need to add explicit entries for `example.com` (without
+any subdomain) and `foo.bar.example.com` (with 2 subdomains).
 
 ## Troubleshooting
 
@@ -402,6 +429,11 @@ your generated certificate:
   [SHA-256](https://en.wikipedia.org/wiki/SHA-2) should be the default anyway,
   but you can force it by adding `-sha256` to the `openssl x509` commands. Check
   `default_md` in your OpenSSL global configuration (see below).
+
+- Is your domain permitted according to the `nameConstraints` you configured for
+  the root CA? This issue will be displayed as
+  `SEC_ERROR_CERT_NOT_IN_NAME_SPACE` in Firefox. Chrome and Safari display
+  generic errors.
 
 - Are you using a wildcard? It must be listed as the `CN` _and_ included in the
   Subject Alternative Names. It must also have at least 1 non-wildcard and
@@ -453,6 +485,10 @@ challengePassword_max  = 20
     The name you pick is not included in the certificate or key. OpenSSL's
     configuration format uses this syntax as a simple way to achieve "nested"
     options.
+
+[^numbering]:
+    These unique numbers are only required due to the format of OpenSSL's config
+    file; they do not affect the certificate itself.
 
 [^key-length]:
     Browsers currently recommend a minimum of 3072-bit keys for CA certificates
